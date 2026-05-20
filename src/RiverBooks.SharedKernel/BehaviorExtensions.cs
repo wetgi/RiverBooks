@@ -25,6 +25,16 @@ public static class BehaviorExtensions
     return services;
   }
 
+  public static IServiceCollection AddTransactionBehavior(this IServiceCollection services)
+  {
+    // Register the concrete class once, then expose it through the public interface so the
+    // behavior and any handler that injects ITransactionContext share the same scoped instance.
+    services.AddScoped<TransactionContext>();
+    services.AddScoped<ITransactionContext>(sp => sp.GetRequiredService<TransactionContext>());
+    services.AddScoped(typeof(IPipelineBehavior<,>), typeof(TransactionBehavior<,>));
+    return services;
+  }
+
   public static IServiceCollection AddValidatorsFromAssemblyContaining<T>(this IServiceCollection services)
   {
     // Get the assembly containing the specified type
