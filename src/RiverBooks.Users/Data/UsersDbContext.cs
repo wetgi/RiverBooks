@@ -34,26 +34,31 @@ internal class UsersDbContext : IdentityDbContext
         .HavePrecision(18, 6);
   }
 
-  /// <summary>
-  /// This is needed for domain events to work
-  /// </summary>
-  /// <param name="cancellationToken"></param>
-  /// <returns></returns>
   public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = new CancellationToken())
   {
-    int result = await base.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    // Dispatch domain events BEFORE base.SaveChangesAsync so handler mutations
+    // are part of the same transaction. Loop because handlers can raise new events.
+    if (_dispatcher != null)
+    {
+      const int maxIterations = 10;
+      for (int i = 0; i < maxIterations; i++)
+      {
+        var entitiesWithEvents = ChangeTracker.Entries<IHaveDomainEvents>()
+          .Select(e => e.Entity)
+          .Where(e => e.DomainEvents.Any())
+          .ToArray();
 
-    // ignore events if no dispatcher provided
-    if (_dispatcher == null) return result;
+        if (entitiesWithEvents.Length == 0) break;
+        if (i == maxIterations - 1)
+        {
+          throw new InvalidOperationException(
+            "Domain event dispatch exceeded max iterations; check for handlers that recursively raise events.");
+        }
 
-    // dispatch events only if save was successful
-    var entitiesWithEvents = ChangeTracker.Entries<IHaveDomainEvents>()
-        .Select(e => e.Entity)
-        .Where(e => e.DomainEvents.Any())
-    .ToArray();
+        await _dispatcher.DispatchAndClearEvents(entitiesWithEvents);
+      }
+    }
 
-    await _dispatcher.DispatchAndClearEvents(entitiesWithEvents);
-
-    return result;
+    return await base.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
   }
 }
